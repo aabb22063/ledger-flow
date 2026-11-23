@@ -254,14 +254,18 @@ export default function App() {
                   onOk: () => ledger.deleteTask(t.id)
                 })}
                 onAddQuickTemplate={ledger.addQuickTemplate}
+                onUpdateQuickTemplate={ledger.updateQuickTemplate}
                 onDeleteQuickTemplate={ledger.deleteQuickTemplate}
                 onAddRecurringBill={ledger.addRecurringBill}
+                onUpdateRecurringBill={ledger.updateRecurringBill}
                 onDeleteRecurringBill={ledger.deleteRecurringBill}
                 onLogRecurringBill={ledger.logRecurringBill}
                 onAddSavingsGoal={ledger.addSavingsGoal}
+                onUpdateSavingsGoal={ledger.updateSavingsGoal}
                 onContributeGoal={ledger.contributeToGoal}
                 onDeleteSavingsGoal={ledger.deleteSavingsGoal}
                 onAddCategoryRule={ledger.addCategoryRule}
+                onUpdateCategoryRule={ledger.updateCategoryRule}
                 onDeleteCategoryRule={ledger.deleteCategoryRule}
               />
             )}

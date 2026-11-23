@@ -573,6 +573,29 @@ export function useLedgerData(session, notify) {
     notify('Quick preset saved');
   };
 
+  const updateQuickTemplate = async (id, tpl) => {
+    const row = {
+      name: tpl.name,
+      amount: Number(tpl.amount),
+      type: tpl.type || 'expense',
+      account_id: tpl.accountId || '',
+      task_id: tpl.taskId || ''
+    };
+    logger.action('UPDATE_QUICK_TEMPLATE', { id, ...row });
+    setSyncing(true);
+    const { error } = await supabase.from('quick_templates').update(row).eq('id', id).eq('user_id', userId);
+    setSyncing(false);
+    if (error) {
+      logger.error('UPDATE_QUICK_TEMPLATE', error);
+      notify(error.message, 'error');
+      return false;
+    }
+    setQuickTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, ...tpl, amount: row.amount } : t)));
+    logger.success('UPDATE_QUICK_TEMPLATE', { id });
+    notify('Preset updated');
+    return true;
+  };
+
   const deleteQuickTemplate = async (id) => {
     logger.action('DELETE_QUICK_TEMPLATE', { id });
     setSyncing(true);
@@ -613,6 +636,29 @@ export function useLedgerData(session, notify) {
     setRecurringBills((prev) => [...prev, { ...bill, id, lastLoggedMonth: '' }]);
     logger.success('CREATE_RECURRING_BILL', { id });
     notify('Recurring bill added');
+  };
+
+  const updateRecurringBill = async (id, bill) => {
+    const row = {
+      name: bill.name,
+      amount: Number(bill.amount),
+      due_day: Number(bill.dueDay) || 1,
+      account_id: bill.accountId || '',
+      task_id: bill.taskId || ''
+    };
+    logger.action('UPDATE_RECURRING_BILL', { id, ...row });
+    setSyncing(true);
+    const { error } = await supabase.from('recurring_bills').update(row).eq('id', id).eq('user_id', userId);
+    setSyncing(false);
+    if (error) {
+      logger.error('UPDATE_RECURRING_BILL', error);
+      notify(error.message, 'error');
+      return false;
+    }
+    setRecurringBills((prev) => prev.map((b) => (b.id === id ? { ...b, ...bill, amount: row.amount, dueDay: row.due_day } : b)));
+    logger.success('UPDATE_RECURRING_BILL', { id });
+    notify('Recurring bill updated');
+    return true;
   };
 
   const deleteRecurringBill = async (id) => {
@@ -682,6 +728,28 @@ export function useLedgerData(session, notify) {
     notify('Savings goal created');
   };
 
+  const updateSavingsGoal = async (id, goal) => {
+    const row = {
+      name: goal.name,
+      target_amount: Number(goal.targetAmount),
+      saved_amount: Number(goal.savedAmount) || 0,
+      target_date: goal.targetDate || ''
+    };
+    logger.action('UPDATE_SAVINGS_GOAL', { id, ...row });
+    setSyncing(true);
+    const { error } = await supabase.from('savings_goals').update(row).eq('id', id).eq('user_id', userId);
+    setSyncing(false);
+    if (error) {
+      logger.error('UPDATE_SAVINGS_GOAL', error);
+      notify(error.message, 'error');
+      return false;
+    }
+    setSavingsGoals((prev) => prev.map((g) => (g.id === id ? { ...g, ...goal, targetAmount: row.target_amount, savedAmount: row.saved_amount } : g)));
+    logger.success('UPDATE_SAVINGS_GOAL', { id });
+    notify('Savings goal updated');
+    return true;
+  };
+
   const contributeToGoal = async (id, delta) => {
     const amt = parseFloat(delta);
     if (!Number.isFinite(amt) || amt <= 0) return;
@@ -739,6 +807,24 @@ export function useLedgerData(session, notify) {
     setCategoryRules((prev) => [...prev, { id, keyword: kw, taskId }]);
     logger.success('CREATE_CATEGORY_RULE', { id });
     notify('Auto-categorization rule saved');
+  };
+
+  const updateCategoryRule = async (id, keyword, taskId) => {
+    const kw = (keyword || '').trim().toLowerCase();
+    if (!kw || !taskId) return false;
+    logger.action('UPDATE_CATEGORY_RULE', { id, keyword: kw, taskId });
+    setSyncing(true);
+    const { error } = await supabase.from('category_rules').update({ keyword: kw, task_id: taskId }).eq('id', id).eq('user_id', userId);
+    setSyncing(false);
+    if (error) {
+      logger.error('UPDATE_CATEGORY_RULE', error);
+      notify(error.message, 'error');
+      return false;
+    }
+    setCategoryRules((prev) => prev.map((r) => (r.id === id ? { ...r, keyword: kw, taskId } : r)));
+    logger.success('UPDATE_CATEGORY_RULE', { id });
+    notify('Rule updated');
+    return true;
   };
 
   const deleteCategoryRule = async (id) => {
@@ -971,14 +1057,18 @@ export function useLedgerData(session, notify) {
     clearTransactions,
     importBackup,
     addQuickTemplate,
+    updateQuickTemplate,
     deleteQuickTemplate,
     addRecurringBill,
+    updateRecurringBill,
     deleteRecurringBill,
     logRecurringBill,
     addSavingsGoal,
+    updateSavingsGoal,
     contributeToGoal,
     deleteSavingsGoal,
     addCategoryRule,
+    updateCategoryRule,
     deleteCategoryRule,
     refreshData: fetchAll
   };
