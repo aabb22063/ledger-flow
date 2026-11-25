@@ -39,34 +39,47 @@ export function useLedgerData(session, notify) {
     logger.action('FETCH_ALL', { userId });
     setLoading(true);
     try {
-      const [
-        settingsRes,
-        acctsRes,
-        tasksRes,
-        txRes,
-        tplRes,
-        billsRes,
-        goalsRes,
-        rulesRes
-      ] = await Promise.all([
+      // Phase 1: Core financial data (renders KPIs, accounts, and ledger immediately)
+      const [settingsRes, acctsRes, tasksRes, txRes] = await Promise.all([
         supabase.from('user_settings').select('currency').eq('user_id', userId).maybeSingle(),
         supabase.from('accounts').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
         supabase.from('tasks').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
-        supabase.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false }),
-        supabase.from('quick_templates').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
-        supabase.from('recurring_bills').select('*').eq('user_id', userId).order('due_day', { ascending: true }),
-        supabase.from('savings_goals').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
-        supabase.from('category_rules').select('*').eq('user_id', userId).order('created_at', { ascending: true })
+        supabase.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false })
       ]);
 
       if (settingsRes.error) throw settingsRes.error;
       if (acctsRes.error) throw acctsRes.error;
       if (tasksRes.error) throw tasksRes.error;
       if (txRes.error) throw txRes.error;
-      if (tplRes.error) throw tplRes.error;
-      if (billsRes.error) throw billsRes.error;
-      if (goalsRes.error) throw goalsRes.error;
-      if (rulesRes.error) throw rulesRes.error;
+
+      // Phase 2: Secondary planning/preset data in background (does not block initial paint)
+      Promise.all([
+        supabase.from('quick_templates').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
+        supabase.from('recurring_bills').select('*').eq('user_id', userId).order('due_day', { ascending: true }),
+        supabase.from('savings_goals').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
+        supabase.from('category_rules').select('*').eq('user_id', userId).order('created_at', { ascending: true })
+      ]).then(([tplRes, billsRes, goalsRes, rulesRes]) => {
+        if (!tplRes.error) {
+          setQuickTemplates((tplRes.data || []).map((t) => ({
+            id: t.id, name: t.name, amount: Number(t.amount) || 0, type: t.type || 'expense', accountId: t.account_id || '', taskId: t.task_id || ''
+          })));
+        }
+        if (!billsRes.error) {
+          setRecurringBills((billsRes.data || []).map((b) => ({
+            id: b.id, name: b.name, amount: Number(b.amount) || 0, dueDay: Number(b.due_day) || 1, accountId: b.account_id || '', taskId: b.task_id || '', lastLoggedMonth: b.last_logged_month || ''
+          })));
+        }
+        if (!goalsRes.error) {
+          setSavingsGoals((goalsRes.data || []).map((g) => ({
+            id: g.id, name: g.name, targetAmount: Number(g.target_amount) || 0, savedAmount: Number(g.saved_amount) || 0, targetDate: g.target_date || ''
+          })));
+        }
+        if (!rulesRes.error) {
+          setCategoryRules((rulesRes.data || []).map((r) => ({
+            id: r.id, keyword: r.keyword, taskId: r.task_id
+          })));
+        }
+      }).catch((e) => logger.error('FETCH_SECONDARY', e));
 
       if (settingsRes.data?.currency) {
         setCurrency(settingsRes.data.currency);
@@ -100,38 +113,7 @@ export function useLedgerData(session, notify) {
         note: tx.note || ''
       }));
 
-      const loadedTemplates = (tplRes.data || []).map((t) => ({
-        id: t.id,
-        name: t.name,
-        amount: Number(t.amount) || 0,
-        type: t.type || 'expense',
-        accountId: t.account_id || '',
-        taskId: t.task_id || ''
-      }));
 
-      const loadedBills = (billsRes.data || []).map((b) => ({
-        id: b.id,
-        name: b.name,
-        amount: Number(b.amount) || 0,
-        dueDay: Number(b.due_day) || 1,
-        accountId: b.account_id || '',
-        taskId: b.task_id || '',
-        lastLoggedMonth: b.last_logged_month || ''
-      }));
-
-      const loadedGoals = (goalsRes.data || []).map((g) => ({
-        id: g.id,
-        name: g.name,
-        targetAmount: Number(g.target_amount) || 0,
-        savedAmount: Number(g.saved_amount) || 0,
-        targetDate: g.target_date || ''
-      }));
-
-      const loadedRules = (rulesRes.data || []).map((r) => ({
-        id: r.id,
-        keyword: r.keyword,
-        taskId: r.task_id
-      }));
 
       if (loadedAccounts.length === 0 && loadedTasks.length === 0) {
         logger.action('SEED_STARTER_DATA', { userId });
@@ -162,20 +144,11 @@ export function useLedgerData(session, notify) {
       setAccounts(loadedAccounts);
       setTasks(loadedTasks);
       setTransactions(loadedTxs);
-      setQuickTemplates(loadedTemplates);
-      setRecurringBills(loadedBills);
-      setSavingsGoals(loadedGoals);
-      setCategoryRules(loadedRules);
-
-      logger.success('FETCH_ALL', {
+      logger.success('FETCH_CORE', {
         ms: Math.round(performance.now() - t0),
         accounts: loadedAccounts.length,
         tasks: loadedTasks.length,
-        transactions: loadedTxs.length,
-        templates: loadedTemplates.length,
-        bills: loadedBills.length,
-        goals: loadedGoals.length,
-        rules: loadedRules.length
+        transactions: loadedTxs.length
       });
     } catch (err) {
       logger.error('FETCH_ALL', err);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { supabase } from './lib/supabase';
 import { downloadFile, getWeekdayName } from './lib/formatters';
 import { logger } from './lib/logger';
@@ -7,14 +7,15 @@ import AuthScreen from './components/AuthScreen';
 import Header from './components/Header';
 import MobileBottomNav from './components/MobileBottomNav';
 import DashboardView from './components/DashboardView';
-import TransactionsView from './components/TransactionsView';
-import AccountsView from './components/AccountsView';
-import BudgetsView from './components/BudgetsView';
-import TransactionModal from './components/modals/TransactionModal';
-import AccountModal from './components/modals/AccountModal';
-import TaskModal from './components/modals/TaskModal';
 import ConfirmModal from './components/modals/ConfirmModal';
-import CsvImportModal from './components/modals/CsvImportModal';
+
+const TransactionsView = lazy(() => import('./components/TransactionsView'));
+const AccountsView = lazy(() => import('./components/AccountsView'));
+const BudgetsView = lazy(() => import('./components/BudgetsView'));
+const TransactionModal = lazy(() => import('./components/modals/TransactionModal'));
+const AccountModal = lazy(() => import('./components/modals/AccountModal'));
+const TaskModal = lazy(() => import('./components/modals/TaskModal'));
+const CsvImportModal = lazy(() => import('./components/modals/CsvImportModal'));
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -177,7 +178,7 @@ export default function App() {
         {ledger.loading ? (
           <div className="py-16 text-center text-xs text-muted">Syncing your ledger from Supabase...</div>
         ) : (
-          <>
+          <Suspense fallback={<div className="py-12 text-center text-xs text-muted">Loading view...</div>}>
             {activeTab === 'dashboard' && (
               <DashboardView
                 currency={ledger.currency}
@@ -269,7 +270,7 @@ export default function App() {
                 onDeleteCategoryRule={ledger.deleteCategoryRule}
               />
             )}
-          </>
+          </Suspense>
         )}
       </main>
 
@@ -279,34 +280,50 @@ export default function App() {
         onOpenAddTx={() => openNewTx('expense')}
       />
 
-      <TransactionModal
+      <Suspense fallback={null}>
+        {txModal && (
+          <TransactionModal
         modal={txModal}
         accounts={ledger.accounts}
         tasks={ledger.tasks}
         onClose={() => setTxModal(null)}
-        onSave={ledger.saveTransaction}
-      />
+          onSave={ledger.saveTransaction}
+          />
+        )}
+      </Suspense>
 
-      <AccountModal
+      <Suspense fallback={null}>
+        {acctModal && (
+          <AccountModal
         modal={acctModal}
         onClose={() => setAcctModal(null)}
-        onSave={ledger.saveAccount}
-      />
+          onSave={ledger.saveAccount}
+          />
+        )}
+      </Suspense>
 
-      <TaskModal
+      <Suspense fallback={null}>
+        {taskModal && (
+          <TaskModal
         modal={taskModal}
         onClose={() => setTaskModal(null)}
-        onSave={ledger.saveTask}
-      />
+          onSave={ledger.saveTask}
+          />
+        )}
+      </Suspense>
 
-      <CsvImportModal
+      <Suspense fallback={null}>
+        {csvModalOpen && (
+          <CsvImportModal
         open={csvModalOpen}
         accounts={ledger.accounts}
         tasks={ledger.tasks}
         categoryRules={ledger.categoryRules}
         onClose={() => setCsvModalOpen(false)}
-        onImport={ledger.bulkImportTransactions}
-      />
+          onImport={ledger.bulkImportTransactions}
+          />
+        )}
+      </Suspense>
 
       <ConfirmModal
         confirmState={confirmState}

@@ -24,5 +24,16 @@ function devTerminalLogger() {
 }
 
 export default defineConfig({
-  plugins: [react(), devTerminalLogger()]
+  plugins: [react(), devTerminalLogger()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-supabase': ['@supabase/supabase-js'],
+          'vendor-recharts': ['recharts']
+        }
+      }
+    }
+  }
 });
