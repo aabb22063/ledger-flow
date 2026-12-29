@@ -24,6 +24,7 @@ export function useLedgerData(session, notify) {
 
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
 
   const now = new Date();
   const [viewYear, setViewYear] = useState(now.getFullYear());
@@ -38,6 +39,7 @@ export function useLedgerData(session, notify) {
     const t0 = performance.now();
     logger.action('FETCH_ALL', { userId });
     setLoading(true);
+    setLoadError(null);
     try {
       // Phase 1: Core financial data (renders KPIs, accounts, and ledger immediately)
       const [settingsRes, acctsRes, tasksRes, txRes] = await Promise.all([
@@ -152,7 +154,9 @@ export function useLedgerData(session, notify) {
       });
     } catch (err) {
       logger.error('FETCH_ALL', err);
-      notify(err.message || 'Failed to sync with Supabase', 'error');
+      const msg = err.message || 'Failed to sync with Supabase';
+      setLoadError(msg);
+      notify(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -1007,6 +1011,7 @@ export function useLedgerData(session, notify) {
     transactions,
     loading,
     syncing,
+    loadError,
     periodLabel,
     showAllTime,
     setShowAllTime,

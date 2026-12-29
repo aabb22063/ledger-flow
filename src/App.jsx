@@ -62,6 +62,14 @@ export default function App() {
   }
 
   const openNewTx = (defaultType = 'expense', overrides = {}) => {
+    if (ledger.loading) {
+      notify('Still loading your accounts, please wait...', 'info');
+      return;
+    }
+    if (ledger.loadError && ledger.accounts.length === 0) {
+      notify('Could not load accounts yet. Tap Sync Now and try again.', 'error');
+      return;
+    }
     if (ledger.accounts.length === 0) {
       notify('Add an account first', 'error');
       setAcctModal({ mode: 'add', data: { name: '', type: 'Bank Account', openingBalance: 0, color: '#111110' } });
@@ -170,6 +178,7 @@ export default function App() {
           supabase.auth.signOut();
         }}
         onRefresh={ledger.refreshData}
+        loading={ledger.loading}
         syncing={ledger.syncing}
         userEmail={session.user?.email}
       />
@@ -278,6 +287,7 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         onOpenAddTx={() => openNewTx('expense')}
+        loading={ledger.loading}
       />
 
       <Suspense fallback={null}>

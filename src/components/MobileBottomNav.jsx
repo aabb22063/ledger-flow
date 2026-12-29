@@ -1,7 +1,7 @@
 import React from 'react';
-import { LayoutDashboard, ListOrdered, Plus, Wallet, Target } from 'lucide-react';
+import { LayoutDashboard, ListOrdered, Plus, Wallet, Target, Loader2 } from 'lucide-react';
 
-export default function MobileBottomNav({ activeTab, setActiveTab, onOpenAddTx }) {
+export default function MobileBottomNav({ activeTab, setActiveTab, onOpenAddTx, loading = false }) {
   const navBtn = (id, label, Icon) => {
     const active = activeTab === id;
     return (
@@ -30,10 +30,12 @@ export default function MobileBottomNav({ activeTab, setActiveTab, onOpenAddTx }
         <button
           type="button"
           onClick={onOpenAddTx}
-          aria-label="Add Entry"
-          className="w-12 h-12 -mt-5 rounded-full bg-ink text-white shadow-lg flex items-center justify-center active:scale-95 transition"
+          disabled={loading}
+          aria-busy={loading}
+          aria-label={loading ? 'Loading accounts' : 'Add Entry'}
+          className="w-12 h-12 -mt-5 rounded-full bg-ink text-white shadow-lg flex items-center justify-center active:scale-95 transition disabled:opacity-60 disabled:cursor-wait disabled:active:scale-100"
         >
-          <Plus className="w-6 h-6" />
+          {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-6 h-6" />}
         </button>
 
         {navBtn('accounts', 'Accounts', Wallet)}

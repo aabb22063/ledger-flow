@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import {
   Wallet, Plus, ChevronLeft, ChevronRight, MoreVertical,
-  Download, Upload, Trash2, LogOut, RefreshCw, Eye, EyeOff
+  Download, Upload, Trash2, LogOut, RefreshCw, Eye, EyeOff, Loader2
 } from 'lucide-react';
 
 const TABS = [
@@ -31,6 +31,7 @@ export default function Header({
   onClearTransactions,
   onSignOut,
   onRefresh,
+  loading = false,
   syncing,
   userEmail
 }) {
@@ -238,10 +239,12 @@ export default function Header({
               <button
                 type="button"
                 onClick={onOpenAddTx}
-                className="inline-flex items-center gap-1.5 bg-ink hover:bg-neutral-800 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition"
+                disabled={loading}
+                aria-busy={loading}
+                className="inline-flex items-center gap-1.5 bg-ink hover:bg-neutral-800 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition disabled:opacity-60 disabled:cursor-wait"
               >
-                <Plus className="w-4 h-4" />
-                <span>Add Entry</span>
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                <span>{loading ? 'Loading...' : 'Add Entry'}</span>
               </button>
               {renderMenuBtn()}
             </div>
