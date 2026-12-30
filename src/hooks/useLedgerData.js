@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { MONTHS, SHORT_WEEKDAYS, WEEKDAYS, buildStarterSeed } from '../lib/constants';
-import { formatDisplayDate, formatMoney, getWeekdayIndex } from '../lib/formatters';
+import { formatDisplayDate, formatMoney, getWeekdayIndex, cleanDenomMap, negateDenomMap } from '../lib/formatters';
 import { logger } from '../lib/logger';
 
 function generateId() {
@@ -21,6 +21,7 @@ export function useLedgerData(session, notify) {
   const [recurringBills, setRecurringBills] = useState([]);
   const [savingsGoals, setSavingsGoals] = useState([]);
   const [categoryRules, setCategoryRules] = useState([]);
+  const [cashDenominations, setCashDenominations] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -59,8 +60,9 @@ export function useLedgerData(session, notify) {
         supabase.from('quick_templates').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
         supabase.from('recurring_bills').select('*').eq('user_id', userId).order('due_day', { ascending: true }),
         supabase.from('savings_goals').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
-        supabase.from('category_rules').select('*').eq('user_id', userId).order('created_at', { ascending: true })
-      ]).then(([tplRes, billsRes, goalsRes, rulesRes]) => {
+        supabase.from('category_rules').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
+        supabase.from('cash_denominations').select('*').eq('user_id', userId)
+      ]).then(([tplRes, billsRes, goalsRes, rulesRes, denomRes]) => {
         if (!tplRes.error) {
           setQuickTemplates((tplRes.data || []).map((t) => ({
             id: t.id, name: t.name, amount: Number(t.amount) || 0, type: t.type || 'expense', accountId: t.account_id || '', taskId: t.task_id || ''
@@ -80,6 +82,16 @@ export function useLedgerData(session, notify) {
           setCategoryRules((rulesRes.data || []).map((r) => ({
             id: r.id, keyword: r.keyword, taskId: r.task_id
           })));
+        }
+        if (!denomRes.error) {
+          const map = {};
+          for (const row of denomRes.data || []) {
+            if (!map[row.account_id]) map[row.account_id] = {};
+            const key = String(Number(row.denomination));
+            const cnt = Number(row.count) || 0;
+            if (cnt > 0) map[row.account_id][key] = cnt;
+          }
+          setCashDenominations(map);
         }
       }).catch((e) => logger.error('FETCH_SECONDARY', e));
 
@@ -112,7 +124,8 @@ export function useLedgerData(session, notify) {
         taskId: tx.task_id || '',
         date: tx.date,
         time: tx.time,
-        note: tx.note || ''
+        note: tx.note || '',
+        denominations: tx.denominations || null
       }));
 
 
@@ -137,6 +150,7 @@ export function useLedgerData(session, notify) {
           setRecurringBills([]);
           setSavingsGoals([]);
           setCategoryRules([]);
+          setCashDenominations({});
           logger.success('SEED_STARTER_DATA', { accounts: seed.accounts.length, tasks: seed.tasks.length });
           setLoading(false);
           return;
@@ -181,6 +195,142 @@ export function useLedgerData(session, notify) {
     } else {
       logger.success('UPDATE_CURRENCY', { currency: nextCurrency });
     }
+  };
+
+  const isCashAccount = useCallback((acctId, acctList = accounts) => {
+    const acct = acctList.find((a) => a.id === acctId);
+    return acct?.type === 'Cash Wallet';
+  }, [accounts]);
+
+  const getTxDenomAdjustments = useCallback((tx, acctList = accounts) => {
+    const delta = cleanDenomMap(tx?.denominations);
+    if (!delta) return [];
+    if (tx.type === 'transfer') {
+      const fromCash = isCashAccount(tx.accountId, acctList);
+      const toCash = isCashAccount(tx.toAccountId, acctList);
+      if (fromCash && toCash) {
+        return [
+          { accountId: tx.accountId, delta: negateDenomMap(delta) },
+          { accountId: tx.toAccountId, delta }
+        ];
+      }
+      if (toCash) return [{ accountId: tx.toAccountId, delta }];
+      if (fromCash) return [{ accountId: tx.accountId, delta }];
+      return [];
+    }
+    if (isCashAccount(tx.accountId, acctList)) {
+      return [{ accountId: tx.accountId, delta }];
+    }
+    return [];
+  }, [accounts, isCashAccount]);
+
+  const persistAccountDenomMap = useCallback(async (accountId, nextCounts) => {
+    if (!supabase || !userId || !accountId) return true;
+    const upsertRows = [];
+    const deleteDenoms = [];
+    for (const [k, v] of Object.entries(nextCounts || {})) {
+      const denomNum = Number(k);
+      const count = Math.max(0, Math.trunc(Number(v) || 0));
+      if (!Number.isFinite(denomNum)) continue;
+      if (count > 0) {
+        upsertRows.push({
+          user_id: userId,
+          account_id: accountId,
+          denomination: denomNum,
+          count
+        });
+      } else {
+        deleteDenoms.push(denomNum);
+      }
+    }
+    if (upsertRows.length > 0) {
+      const { error } = await supabase
+        .from('cash_denominations')
+        .upsert(upsertRows, { onConflict: 'user_id,account_id,denomination' });
+      if (error) {
+        logger.error('UPSERT_CASH_DENOMINATIONS', error);
+        return false;
+      }
+    }
+    if (deleteDenoms.length > 0) {
+      const { error } = await supabase
+        .from('cash_denominations')
+        .delete()
+        .eq('user_id', userId)
+        .eq('account_id', accountId)
+        .in('denomination', deleteDenoms);
+      if (error) {
+        logger.error('DELETE_CASH_DENOMINATIONS', error);
+        return false;
+      }
+    }
+    return true;
+  }, [userId]);
+
+  const applyTxDenomTransition = useCallback(async (oldTx, newTx) => {
+    const oldAdjs = oldTx ? getTxDenomAdjustments(oldTx) : [];
+    const newAdjs = newTx ? getTxDenomAdjustments(newTx) : [];
+    if (oldAdjs.length === 0 && newAdjs.length === 0) return;
+
+    const touched = new Map();
+    const accumulate = (accountId, delta, sign) => {
+      if (!accountId || !delta) return;
+      if (!touched.has(accountId)) {
+        touched.set(accountId, { ...(cashDenominations[accountId] || {}) });
+      }
+      const cur = touched.get(accountId);
+      for (const [k, v] of Object.entries(delta)) {
+        const key = String(Number(k));
+        cur[key] = Math.max(0, (Number(cur[key]) || 0) + sign * (Number(v) || 0));
+      }
+    };
+
+    for (const adj of oldAdjs) accumulate(adj.accountId, adj.delta, -1);
+    for (const adj of newAdjs) accumulate(adj.accountId, adj.delta, 1);
+
+    setCashDenominations((prev) => {
+      const next = { ...prev };
+      for (const [acctId, counts] of touched.entries()) {
+        const cleaned = {};
+        for (const [k, v] of Object.entries(counts)) {
+          if (v > 0) cleaned[k] = v;
+        }
+        next[acctId] = cleaned;
+      }
+      return next;
+    });
+
+    await Promise.all(
+      Array.from(touched.entries()).map(([acctId, counts]) => persistAccountDenomMap(acctId, counts))
+    );
+  }, [cashDenominations, getTxDenomAdjustments, persistAccountDenomMap]);
+
+  const saveCashDenominations = async (accountId, countsMap) => {
+    if (!accountId) return false;
+    const normalized = {};
+    const prevCounts = cashDenominations[accountId] || {};
+    const allKeys = new Set([...Object.keys(prevCounts), ...Object.keys(countsMap || {})]);
+    const persistPayload = {};
+    for (const k of allKeys) {
+      const key = String(Number(k));
+      const cnt = Math.max(0, Math.trunc(Number(countsMap?.[k]) || 0));
+      persistPayload[key] = cnt;
+      if (cnt > 0) normalized[key] = cnt;
+    }
+
+    logger.action('SAVE_CASH_DENOMINATIONS', { accountId, countKeys: Object.keys(normalized).length });
+    setSyncing(true);
+    const ok = await persistAccountDenomMap(accountId, persistPayload);
+    setSyncing(false);
+
+    if (!ok) {
+      notify('Could not save cash breakdown', 'error');
+      return false;
+    }
+    setCashDenominations((prev) => ({ ...prev, [accountId]: normalized }));
+    logger.success('SAVE_CASH_DENOMINATIONS', { accountId });
+    notify('Cash breakdown updated');
+    return true;
   };
 
   const saveTransaction = async (mode, data) => {
@@ -257,7 +407,8 @@ export function useLedgerData(session, notify) {
       task_id: data.type === 'transfer' ? '' : data.taskId,
       date: data.date,
       time: data.time,
-      note: (data.note || '').trim()
+      note: (data.note || '').trim(),
+      denominations: cleanDenomMap(data.denominations)
     };
 
     logger.action(mode === 'edit' ? 'UPDATE_TRANSACTION' : 'CREATE_TRANSACTION', row);
@@ -273,6 +424,7 @@ export function useLedgerData(session, notify) {
       return false;
     }
 
+    const oldTx = mode === 'edit' ? transactions.find((t) => t.id === id) || null : null;
     const clientObj = {
       id,
       type: row.type,
@@ -282,10 +434,12 @@ export function useLedgerData(session, notify) {
       taskId: row.task_id,
       date: row.date,
       time: row.time,
-      note: row.note
+      note: row.note,
+      denominations: row.denominations
     };
 
     setTransactions((prev) => (mode === 'edit' ? prev.map((t) => (t.id === id ? clientObj : t)) : [clientObj, ...prev]));
+    await applyTxDenomTransition(oldTx, clientObj);
     if (!showAllTime && row.date) {
       const [y, m] = row.date.split('-').map(Number);
       setViewYear(y);
@@ -349,7 +503,11 @@ export function useLedgerData(session, notify) {
       notify(error.message, 'error');
       return;
     }
+    const oldTx = transactions.find((t) => t.id === id) || null;
     setTransactions((prev) => prev.filter((t) => t.id !== id));
+    if (oldTx?.denominations) {
+      await applyTxDenomTransition(oldTx, null);
+    }
     logger.success('DELETE_TRANSACTION', { id });
     notify('Transaction deleted', 'info');
   };
@@ -399,6 +557,15 @@ export function useLedgerData(session, notify) {
       return;
     }
     setAccounts((prev) => prev.filter((a) => a.id !== id));
+    setCashDenominations((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    if (supabase && userId) {
+      await supabase.from('cash_denominations').delete().eq('user_id', userId).eq('account_id', id);
+    }
     logger.success('DELETE_ACCOUNT', { id });
     notify('Account deleted', 'info');
   };
@@ -505,12 +672,28 @@ export function useLedgerData(session, notify) {
         task_id: tx.taskId || tx.task_id || '',
         date: tx.date,
         time: tx.time || '12:00',
-        note: tx.note || ''
+        note: tx.note || '',
+        denominations: cleanDenomMap(tx.denominations)
       }));
 
       if (acctRows.length) await supabase.from('accounts').upsert(acctRows);
       if (taskRows.length) await supabase.from('tasks').upsert(taskRows);
       if (txRows.length) await supabase.from('transactions').upsert(txRows);
+      if (parsed.cashDenominations && typeof parsed.cashDenominations === 'object') {
+        const denomRows = [];
+        for (const [acctId, map] of Object.entries(parsed.cashDenominations)) {
+          for (const [denom, cnt] of Object.entries(map || {})) {
+            const dNum = Number(denom);
+            const cNum = Math.max(0, Math.trunc(Number(cnt) || 0));
+            if (Number.isFinite(dNum) && cNum > 0) {
+              denomRows.push({ user_id: userId, account_id: acctId, denomination: dNum, count: cNum });
+            }
+          }
+        }
+        if (denomRows.length) {
+          await supabase.from('cash_denominations').upsert(denomRows, { onConflict: 'user_id,account_id,denomination' });
+        }
+      }
       if (parsed.currency) await updateCurrency(parsed.currency);
 
       await fetchAll();
@@ -1024,6 +1207,8 @@ export function useLedgerData(session, notify) {
     recurringBills,
     savingsGoals,
     categoryRules,
+    cashDenominations,
+    saveCashDenominations,
     updateCurrency,
     saveTransaction,
     bulkImportTransactions,

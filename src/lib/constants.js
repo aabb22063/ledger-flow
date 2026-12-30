@@ -16,6 +16,25 @@ export const CURRENCY_SYMBOLS = {
   GBP: '£'
 };
 
+export const DENOMINATIONS_BY_CURRENCY = {
+  INR: {
+    notes: [500, 200, 100, 50, 20, 10],
+    coins: [5, 2, 1]
+  },
+  USD: {
+    notes: [100, 50, 20, 10, 5, 2, 1],
+    coins: [0.5, 0.25, 0.1, 0.05, 0.01]
+  },
+  EUR: {
+    notes: [500, 200, 100, 50, 20, 10, 5],
+    coins: [2, 1, 0.5, 0.2, 0.1]
+  },
+  GBP: {
+    notes: [50, 20, 10, 5],
+    coins: [2, 1, 0.5, 0.2, 0.1]
+  }
+};
+
 export const ACCOUNT_TYPES = [
   'Bank Account',
   'Cash Wallet',

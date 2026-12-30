@@ -1,11 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { X, Loader2, Plus, Trash2, Split } from 'lucide-react';
-import { getWeekdayName } from '../../lib/formatters';
+import { X, Loader2, Plus, Trash2, Split, Banknote } from 'lucide-react';
+import { getWeekdayName, cleanDenomMap } from '../../lib/formatters';
+import CashDenominationPicker from '../CashDenominationPicker';
 
 export default function TransactionModal({
   modal,
   accounts,
   tasks,
+  currency = 'INR',
+  privacyLevel = 'off',
+  cashDenominations = {},
   onClose,
   onSave
 }) {
@@ -13,6 +17,9 @@ export default function TransactionModal({
   const [splitMode, setSplitMode] = useState(false);
   const [splits, setSplits] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const [trackDenoms, setTrackDenoms] = useState(false);
+  const [paidMap, setPaidMap] = useState({});
+  const [receivedMap, setReceivedMap] = useState({});
 
   useEffect(() => {
     if (modal) {
@@ -23,6 +30,40 @@ export default function TransactionModal({
         { taskId: modal.data.taskId || firstExpTask, amount: '', note: '' },
         { taskId: firstExpTask, amount: '', note: '' }
       ]);
+      const existingDenoms = cleanDenomMap(modal.data?.denominations);
+      if (existingDenoms) {
+        const nextPaid = {};
+        const nextRec = {};
+        if (modal.data.type === 'expense') {
+          for (const [k, v] of Object.entries(existingDenoms)) {
+            if (v < 0) nextPaid[k] = Math.abs(v);
+            else if (v > 0) nextRec[k] = v;
+          }
+        } else if (modal.data.type === 'income') {
+          for (const [k, v] of Object.entries(existingDenoms)) {
+            if (v > 0) nextRec[k] = v;
+          }
+        } else if (modal.data.type === 'transfer') {
+          const toAcct = accounts.find((a) => a.id === modal.data.toAccountId);
+          if (toAcct?.type === 'Cash Wallet') {
+            for (const [k, v] of Object.entries(existingDenoms)) {
+              if (v > 0) nextRec[k] = v;
+            }
+          } else {
+            for (const [k, v] of Object.entries(existingDenoms)) {
+              if (v < 0) nextPaid[k] = Math.abs(v);
+              else if (v > 0) nextPaid[k] = v;
+            }
+          }
+        }
+        setPaidMap(nextPaid);
+        setReceivedMap(nextRec);
+        setTrackDenoms(true);
+      } else {
+        setPaidMap({});
+        setReceivedMap({});
+        setTrackDenoms(false);
+      }
       setSubmitting(false);
     } else {
       setForm(null);
@@ -44,6 +85,15 @@ export default function TransactionModal({
   const transferBlocked = form.type === 'transfer' && accounts.length < 2;
   const taskBlocked = form.type !== 'transfer' && availableTasks.length === 0;
   const canSplit = modal.mode === 'add' && form.type === 'expense' && availableTasks.length > 0;
+  const fromAccount = accounts.find((a) => a.id === form.accountId);
+  const toAccount = accounts.find((a) => a.id === form.toAccountId);
+  const isFromCash = fromAccount?.type === 'Cash Wallet';
+  const isToCash = form.type === 'transfer' && toAccount?.type === 'Cash Wallet';
+  const involvesCash = !splitMode && (isFromCash || isToCash);
+  const activeCashAccountId = form.type === 'transfer'
+    ? (isFromCash ? form.accountId : (isToCash ? form.toAccountId : ''))
+    : (isFromCash ? form.accountId : '');
+  const walletCounts = activeCashAccountId ? (cashDenominations[activeCashAccountId] || {}) : {};
 
   const splitTotal = splits.reduce((s, x) => s + (parseFloat(x.amount) || 0), 0);
 
@@ -52,7 +102,24 @@ export default function TransactionModal({
     if (submitting || transferBlocked || taskBlocked) return;
     setSubmitting(true);
     try {
-      const payload = splitMode && canSplit ? { ...form, splits } : form;
+      let denominations = null;
+      if (involvesCash && trackDenoms) {
+        const delta = {};
+        if (form.type === 'expense') {
+          for (const [k, v] of Object.entries(paidMap)) delta[k] = (delta[k] || 0) - Math.trunc(Number(v) || 0);
+          for (const [k, v] of Object.entries(receivedMap)) delta[k] = (delta[k] || 0) + Math.trunc(Number(v) || 0);
+        } else if (form.type === 'income') {
+          for (const [k, v] of Object.entries(receivedMap)) delta[k] = (delta[k] || 0) + Math.trunc(Number(v) || 0);
+        } else if (form.type === 'transfer') {
+          if (isToCash) {
+            for (const [k, v] of Object.entries(receivedMap)) delta[k] = (delta[k] || 0) + Math.trunc(Number(v) || 0);
+          } else if (isFromCash) {
+            for (const [k, v] of Object.entries(paidMap)) delta[k] = (delta[k] || 0) - Math.trunc(Number(v) || 0);
+          }
+        }
+        denominations = cleanDenomMap(delta);
+      }
+      const payload = splitMode && canSplit ? { ...form, splits } : { ...form, denominations };
       const ok = await onSave(modal.mode, payload);
       if (ok) onClose();
     } finally {
@@ -95,6 +162,8 @@ export default function TransactionModal({
                   const firstTask = tasks.find((t) => t.kind === (tp === 'income' ? 'income' : 'expense'))?.id || '';
                   setForm((f) => ({ ...f, type: tp, taskId: firstTask }));
                   if (tp !== 'expense') setSplitMode(false);
+                  setPaidMap({});
+                  setReceivedMap({});
                 }}
                 className={`py-2 text-xs font-semibold rounded-lg capitalize transition ${
                   form.type === tp ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'
@@ -244,6 +313,45 @@ export default function TransactionModal({
                 </div>
               )}
             </>
+          )}
+
+
+          {involvesCash && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-canvas border border-hairline">
+                <div className="flex items-center gap-2 text-xs font-medium text-ink">
+                  <Banknote className="w-3.5 h-3.5 text-muted" />
+                  <span>Track cash notes (optional)</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setTrackDenoms((t) => !t)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
+                    trackDenoms ? 'bg-ink text-white' : 'bg-surface border border-hairline text-muted'
+                  }`}
+                >
+                  {trackDenoms ? 'On' : 'Off'}
+                </button>
+              </div>
+              {trackDenoms && (
+                <CashDenominationPicker
+                  currency={currency}
+                  privacyLevel={privacyLevel}
+                  txType={form.type}
+                  walletCounts={walletCounts}
+                  isTransferOut={form.type === 'transfer' && isFromCash}
+                  isTransferIn={form.type === 'transfer' && isToCash}
+                  paidMap={paidMap}
+                  receivedMap={receivedMap}
+                  onChangePaid={setPaidMap}
+                  onChangeReceived={setReceivedMap}
+                  currentAmount={form.amount}
+                  onUseAmount={(amt) => setForm((f) => ({ ...f, amount: amt.toFixed(2) }))}
+                  disabled={submitting}
+                />
+              )}
+            </div>
           )}
 
           <div className="grid grid-cols-2 gap-3">

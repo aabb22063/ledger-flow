@@ -143,3 +143,55 @@ export function parseCsvText(csvText) {
   const rows = lines.slice(1).map(parseLine).filter((r) => r.some(Boolean));
   return { headers, rows };
 }
+
+export function formatDenomLabel(denom, currency = 'INR') {
+  const sym = CURRENCY_SYMBOLS[currency] || '₹';
+  const num = Number(denom);
+  if (Number.isNaN(num)) return `${sym}${denom}`;
+  return `${sym}${num % 1 === 0 ? num : num.toFixed(2)}`;
+}
+
+export function cleanDenomMap(denomMap) {
+  if (!denomMap || typeof denomMap !== 'object') return null;
+  const cleaned = {};
+  for (const [k, v] of Object.entries(denomMap)) {
+    const count = Math.trunc(Number(v));
+    if (Number.isFinite(count) && count !== 0) {
+      cleaned[String(k)] = count;
+    }
+  }
+  return Object.keys(cleaned).length > 0 ? cleaned : null;
+}
+
+export function negateDenomMap(denomMap) {
+  const cleaned = cleanDenomMap(denomMap);
+  if (!cleaned) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(cleaned)) {
+    out[k] = -v;
+  }
+  return out;
+}
+
+export function calcDenomTotal(denomMap) {
+  if (!denomMap || typeof denomMap !== 'object') return 0;
+  let total = 0;
+  for (const [k, v] of Object.entries(denomMap)) {
+    const denom = Number(k);
+    const count = Number(v);
+    if (Number.isFinite(denom) && Number.isFinite(count)) {
+      total += denom * count;
+    }
+  }
+  return Math.round(total * 100) / 100;
+}
+
+export function formatDenomDeltaSummary(denomMap, currency = 'INR') {
+  const cleaned = cleanDenomMap(denomMap);
+  if (!cleaned) return '';
+  const sym = CURRENCY_SYMBOLS[currency] || '₹';
+  return Object.entries(cleaned)
+    .sort((a, b) => Number(b[0]) - Number(a[0]))
+    .map(([denom, count]) => `${sym}${denom}:${count > 0 ? `+${count}` : count}`)
+    .join(' · ');
+}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import { supabase } from './lib/supabase';
-import { downloadFile, getWeekdayName } from './lib/formatters';
+import { downloadFile, getWeekdayName, formatDenomDeltaSummary } from './lib/formatters';
 import { logger } from './lib/logger';
 import { useLedgerData } from './hooks/useLedgerData';
 import AuthScreen from './components/AuthScreen';
@@ -16,6 +16,7 @@ const TransactionModal = lazy(() => import('./components/modals/TransactionModal
 const AccountModal = lazy(() => import('./components/modals/AccountModal'));
 const TaskModal = lazy(() => import('./components/modals/TaskModal'));
 const CsvImportModal = lazy(() => import('./components/modals/CsvImportModal'));
+const CashReconcileModal = lazy(() => import('./components/modals/CashReconcileModal'));
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -28,6 +29,7 @@ export default function App() {
   const [acctModal, setAcctModal] = useState(null);
   const [taskModal, setTaskModal] = useState(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [cashModal, setCashModal] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
 
   const notify = useCallback((msg, tone = 'success') => {
@@ -107,14 +109,16 @@ export default function App() {
 
   const handleExportCsv = () => {
     logger.action('EXPORT_CSV', { count: ledger.transactions.length });
-    const rows = [['Day', 'Date', 'Time', 'Type', 'Task', 'Account', 'To Account', 'Amount', 'Note']];
+    const rows = [['Day', 'Date', 'Time', 'Type', 'Task', 'Account', 'To Account', 'Amount', 'Note', 'Denominations']];
     for (const tx of ledger.transactions) {
       const tName = ledger.tasks.find((t) => t.id === tx.taskId)?.name || (tx.type === 'transfer' ? 'Transfer' : '');
       const aName = ledger.accounts.find((a) => a.id === tx.accountId)?.name || '';
       const toName = ledger.accounts.find((a) => a.id === tx.toAccountId)?.name || '';
+      const denomStr = formatDenomDeltaSummary(tx.denominations, ledger.currency);
       rows.push([
         getWeekdayName(tx.date), tx.date, tx.time, tx.type, tName, aName, toName, tx.amount,
-        `"${(tx.note || '').replace(/"/g, '""')}"`
+        `"${(tx.note || '').replace(/"/g, '""')}"`,
+        `"${denomStr.replace(/"/g, '""')}"`
       ]);
     }
     downloadFile(rows.map((r) => r.join(',')).join('\n'), `ledgerflow_${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
@@ -127,7 +131,8 @@ export default function App() {
       currency: ledger.currency,
       accounts: ledger.accounts,
       tasks: ledger.tasks,
-      transactions: ledger.transactions
+      transactions: ledger.transactions,
+      cashDenominations: ledger.cashDenominations
     };
     downloadFile(JSON.stringify(payload, null, 2), `ledgerflow_backup_${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
     notify('JSON backup downloaded');
@@ -232,6 +237,8 @@ export default function App() {
                 privacyLevel={privacyLevel}
                 accounts={ledger.accounts}
                 accountStatsMap={ledger.accountStatsMap}
+                cashDenominations={ledger.cashDenominations}
+                onReconcileCash={(acct, balance) => setCashModal({ account: acct, balance })}
                 onOpenTransfer={() => openNewTx('transfer')}
                 onPayCreditCard={handlePayCreditCard}
                 onOpenAddAccount={() => setAcctModal({ mode: 'add', data: { name: '', type: 'Bank Account', openingBalance: 0, color: '#111110' } })}
@@ -293,11 +300,14 @@ export default function App() {
       <Suspense fallback={null}>
         {txModal && (
           <TransactionModal
-        modal={txModal}
-        accounts={ledger.accounts}
-        tasks={ledger.tasks}
-        onClose={() => setTxModal(null)}
-          onSave={ledger.saveTransaction}
+            modal={txModal}
+            accounts={ledger.accounts}
+            tasks={ledger.tasks}
+            currency={ledger.currency}
+            privacyLevel={privacyLevel}
+            cashDenominations={ledger.cashDenominations}
+            onClose={() => setTxModal(null)}
+            onSave={ledger.saveTransaction}
           />
         )}
       </Suspense>
@@ -331,6 +341,20 @@ export default function App() {
         categoryRules={ledger.categoryRules}
         onClose={() => setCsvModalOpen(false)}
           onImport={ledger.bulkImportTransactions}
+          />
+        )}
+      </Suspense>
+
+      <Suspense fallback={null}>
+        {cashModal && (
+          <CashReconcileModal
+            account={cashModal.account}
+            accountBalance={cashModal.balance}
+            initialCounts={ledger.cashDenominations[cashModal.account?.id] || {}}
+            currency={ledger.currency}
+            privacyLevel={privacyLevel}
+            onClose={() => setCashModal(null)}
+            onSave={ledger.saveCashDenominations}
           />
         )}
       </Suspense>

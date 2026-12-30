@@ -1,18 +1,21 @@
-import React from 'react';
-import { ArrowLeftRight, Plus, Wallet, CreditCard } from 'lucide-react';
-import { formatMoney } from '../lib/formatters';
+import React, { useState } from 'react';
+import { ArrowLeftRight, Plus, Wallet, CreditCard, Banknote, ChevronDown, ChevronUp } from 'lucide-react';
+import { formatMoney, calcDenomTotal, formatDenomLabel } from '../lib/formatters';
 
 export default function AccountsView({
   currency,
   privacyLevel,
   accounts,
   accountStatsMap,
+  cashDenominations = {},
+  onReconcileCash,
   onOpenTransfer,
   onPayCreditCard,
   onOpenAddAccount,
   onEditAccount,
   onDeleteAccount
 }) {
+  const [expandedCash, setExpandedCash] = useState({});
   const hideBalances = privacyLevel === 'balances' || privacyLevel === 'all';
   const hideAll = privacyLevel === 'all';
   return (
@@ -64,6 +67,14 @@ export default function AccountsView({
           {accounts.map((a) => {
             const st = accountStatsMap[a.id] || { balance: 0, totalIn: 0, totalOut: 0 };
             const isCreditOwed = a.type === 'Credit Card' && st.balance < 0;
+            const isCashWallet = a.type === 'Cash Wallet';
+            const denomMap = isCashWallet ? (cashDenominations[a.id] || {}) : {};
+            const activeDenoms = Object.entries(denomMap)
+              .filter(([, cnt]) => Number(cnt) > 0)
+              .sort((x, y) => Number(y[0]) - Number(x[0]));
+            const denomTotal = isCashWallet ? calcDenomTotal(denomMap) : 0;
+            const denomDiff = Math.round((st.balance - denomTotal) * 100) / 100;
+            const isExpanded = Boolean(expandedCash[a.id]);
             return (
               <div key={a.id} className="bg-surface rounded-xl p-5 border border-hairline flex flex-col justify-between">
                 <div>
@@ -97,6 +108,62 @@ export default function AccountsView({
                       <CreditCard className="w-3.5 h-3.5 text-negative" />
                       Pay Card Bill ({formatMoney(Math.abs(st.balance), currency, hideAll)})
                     </button>
+                  )}
+                  {isCashWallet && (
+                    <div className="mt-3 rounded-lg bg-canvas border border-hairline overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCash((prev) => ({ ...prev, [a.id]: !prev[a.id] }))}
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-ink hover:bg-hairline/30 transition"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Banknote className="w-3.5 h-3.5 text-muted" />
+                          <span>Cash breakdown</span>
+                          {!hideBalances && activeDenoms.length > 0 && (
+                            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                              Math.abs(denomDiff) < 0.01
+                                ? 'bg-emerald-50 text-positive'
+                                : 'bg-amber-50 text-amber-800'
+                            }`}>
+                              {Math.abs(denomDiff) < 0.01 ? 'Matched' : `${formatMoney(Math.abs(denomDiff), currency)} diff`}
+                            </span>
+                          )}
+                        </span>
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-muted" /> : <ChevronDown className="w-3.5 h-3.5 text-muted" />}
+                      </button>
+
+                      {isExpanded && (
+                        <div className="px-3 pb-2.5 pt-1 border-t border-hairline space-y-2">
+                          {activeDenoms.length === 0 ? (
+                            <p className="text-[11px] text-muted">No note counts recorded yet.</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeDenoms.map(([denom, cnt]) => (
+                                <span
+                                  key={denom}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-hairline text-[11px] font-mono text-ink"
+                                >
+                                  <strong>{formatDenomLabel(denom, currency)}</strong>
+                                  <span className="text-muted">×{hideBalances ? '•' : cnt}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between text-[11px] pt-1">
+                            <span className="text-muted font-mono">
+                              Counted: <strong className="text-ink">{formatMoney(denomTotal, currency, hideBalances)}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onReconcileCash(a, st.balance)}
+                              className="font-semibold text-ink hover:underline"
+                            >
+                              Edit / Reconcile
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
