@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowLeftRight, Plus, Wallet, CreditCard, Banknote, ChevronDown, ChevronUp } from 'lucide-react';
-import { formatMoney, calcDenomTotal, formatDenomLabel } from '../lib/formatters';
+import { ArrowLeftRight, Plus, Wallet, CreditCard, Banknote, Coins, ChevronDown, ChevronUp } from 'lucide-react';
+import { formatMoney, calcDenomTotal, formatDenomLabel, parseDenomKey } from '../lib/formatters';
 
 export default function AccountsView({
   currency,
@@ -71,7 +71,12 @@ export default function AccountsView({
             const denomMap = isCashWallet ? (cashDenominations[a.id] || {}) : {};
             const activeDenoms = Object.entries(denomMap)
               .filter(([, cnt]) => Number(cnt) > 0)
-              .sort((x, y) => Number(y[0]) - Number(x[0]));
+              .sort((x, y) => {
+                const px = parseDenomKey(x[0]);
+                const py = parseDenomKey(y[0]);
+                if (py.denom !== px.denom) return py.denom - px.denom;
+                return (px.isCoin ? 1 : 0) - (py.isCoin ? 1 : 0);
+              });
             const denomTotal = isCashWallet ? calcDenomTotal(denomMap) : 0;
             const denomDiff = Math.round((st.balance - denomTotal) * 100) / 100;
             const isExpanded = Boolean(expandedCash[a.id]);
@@ -138,15 +143,19 @@ export default function AccountsView({
                             <p className="text-[11px] text-muted">No note counts recorded yet.</p>
                           ) : (
                             <div className="flex flex-wrap gap-1.5">
-                              {activeDenoms.map(([denom, cnt]) => (
-                                <span
-                                  key={denom}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-hairline text-[11px] font-mono text-ink"
-                                >
-                                  <strong>{formatDenomLabel(denom, currency)}</strong>
-                                  <span className="text-muted">×{hideBalances ? '•' : cnt}</span>
-                                </span>
-                              ))}
+                              {activeDenoms.map(([key, cnt]) => {
+                                const { isCoin } = parseDenomKey(key);
+                                return (
+                                  <span
+                                    key={key}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface border border-hairline text-[11px] font-mono text-ink"
+                                  >
+                                    <strong>{formatDenomLabel(key, currency)}</strong>
+                                    {isCoin && <Coins className="w-3 h-3 text-amber-600 shrink-0" title="Coin" />}
+                                    <span className="text-muted">×{hideBalances ? '•' : cnt}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                           <div className="flex items-center justify-between text-[11px] pt-1">

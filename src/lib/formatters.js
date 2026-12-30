@@ -144,11 +144,28 @@ export function parseCsvText(csvText) {
   return { headers, rows };
 }
 
-export function formatDenomLabel(denom, currency = 'INR') {
-  const sym = CURRENCY_SYMBOLS[currency] || '₹';
+export function parseDenomKey(key) {
+  const str = String(key ?? '');
+  const isCoin = str.endsWith(':coin');
+  const raw = isCoin ? str.slice(0, -5) : str;
+  return { denom: Number(raw), isCoin };
+}
+
+export function getDenomKey(denom, kind, noteList = []) {
   const num = Number(denom);
-  if (Number.isNaN(num)) return `${sym}${denom}`;
-  return `${sym}${num % 1 === 0 ? num : num.toFixed(2)}`;
+  const numStr = String(num);
+  if (kind === 'coins' || kind === 'coin') {
+    const existsAsNote = (noteList || []).some((n) => Number(n) === num);
+    return existsAsNote ? `${numStr}:coin` : numStr;
+  }
+  return numStr;
+}
+
+export function formatDenomLabel(denomOrKey, currency = 'INR') {
+  const sym = CURRENCY_SYMBOLS[currency] || '₹';
+  const { denom } = parseDenomKey(denomOrKey);
+  if (Number.isNaN(denom)) return `${sym}${denomOrKey}`;
+  return `${sym}${denom % 1 === 0 ? denom : denom.toFixed(2)}`;
 }
 
 export function cleanDenomMap(denomMap) {
@@ -177,7 +194,7 @@ export function calcDenomTotal(denomMap) {
   if (!denomMap || typeof denomMap !== 'object') return 0;
   let total = 0;
   for (const [k, v] of Object.entries(denomMap)) {
-    const denom = Number(k);
+    const { denom } = parseDenomKey(k);
     const count = Number(v);
     if (Number.isFinite(denom) && Number.isFinite(count)) {
       total += denom * count;
@@ -191,7 +208,39 @@ export function formatDenomDeltaSummary(denomMap, currency = 'INR') {
   if (!cleaned) return '';
   const sym = CURRENCY_SYMBOLS[currency] || '₹';
   return Object.entries(cleaned)
-    .sort((a, b) => Number(b[0]) - Number(a[0]))
-    .map(([denom, count]) => `${sym}${denom}:${count > 0 ? `+${count}` : count}`)
+    .sort((a, b) => {
+      const pa = parseDenomKey(a[0]);
+      const pb = parseDenomKey(b[0]);
+      if (pb.denom !== pa.denom) return pb.denom - pa.denom;
+      return (pa.isCoin ? 1 : 0) - (pb.isCoin ? 1 : 0);
+    })
+    .map(([key, count]) => {
+      const { denom, isCoin } = parseDenomKey(key);
+      return `${sym}${denom}${isCoin ? '(coin)' : ''}:${count > 0 ? `+${count}` : count}`;
+    })
     .join(' · ');
+}
+
+export function suggestChangeBreakdown(targetAmount, denomList = []) {
+  const targetCents = Math.round((Number(targetAmount) || 0) * 100);
+  if (targetCents <= 0 || !Array.isArray(denomList) || denomList.length === 0) {
+    return { map: {}, remainder: 0 };
+  }
+  const sorted = [...new Set(denomList.map(Number).filter((n) => Number.isFinite(n) && n > 0))]
+    .sort((a, b) => b - a);
+  let remaining = targetCents;
+  const map = {};
+  for (const denom of sorted) {
+    const denomCents = Math.round(denom * 100);
+    if (denomCents <= 0) continue;
+    const cnt = Math.floor(remaining / denomCents);
+    if (cnt > 0) {
+      map[String(denom)] = cnt;
+      remaining -= cnt * denomCents;
+    }
+  }
+  return {
+    map,
+    remainder: Math.round(remaining) / 100
+  };
 }

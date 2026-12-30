@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import {
   Wallet, Plus, ChevronLeft, ChevronRight, MoreVertical,
-  Download, Upload, Trash2, LogOut, RefreshCw, Eye, EyeOff, Loader2
+  Download, Upload, Trash2, LogOut, RefreshCw, Eye, EyeOff, Loader2, Banknote
 } from 'lucide-react';
 
 const TABS = [
@@ -25,6 +25,7 @@ export default function Header({
   onPrivacyLongPress,
   onOpenAddTx,
   onOpenCsvImport,
+  onOpenDenomSettings,
   onExportCsv,
   onExportJson,
   onImportJson,
@@ -115,6 +116,13 @@ export default function Header({
               className="w-full text-left px-4 py-2 text-xs font-medium text-ink hover:bg-canvas flex items-center gap-2.5"
             >
               <Upload className="w-3.5 h-3.5 text-muted" /> Import Bank CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMenuOpen(false); onOpenDenomSettings(); }}
+              className="w-full text-left px-4 py-2 text-xs font-medium text-ink hover:bg-canvas flex items-center gap-2.5"
+            >
+              <Banknote className="w-3.5 h-3.5 text-muted" /> Cash Denominations
             </button>
             <button
               type="button"

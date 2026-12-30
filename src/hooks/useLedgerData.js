@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import { MONTHS, SHORT_WEEKDAYS, WEEKDAYS, buildStarterSeed } from '../lib/constants';
-import { formatDisplayDate, formatMoney, getWeekdayIndex, cleanDenomMap, negateDenomMap } from '../lib/formatters';
+import { MONTHS, SHORT_WEEKDAYS, WEEKDAYS, DENOMINATIONS_BY_CURRENCY, buildStarterSeed } from '../lib/constants';
+import { formatDisplayDate, formatMoney, getWeekdayIndex, cleanDenomMap, negateDenomMap, parseDenomKey } from '../lib/formatters';
 import { logger } from '../lib/logger';
 
 function generateId() {
@@ -22,6 +22,7 @@ export function useLedgerData(session, notify) {
   const [savingsGoals, setSavingsGoals] = useState([]);
   const [categoryRules, setCategoryRules] = useState([]);
   const [cashDenominations, setCashDenominations] = useState({});
+  const [denomConfig, setDenomConfig] = useState(DENOMINATIONS_BY_CURRENCY);
 
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -44,13 +45,19 @@ export function useLedgerData(session, notify) {
     try {
       // Phase 1: Core financial data (renders KPIs, accounts, and ledger immediately)
       const [settingsRes, acctsRes, tasksRes, txRes] = await Promise.all([
-        supabase.from('user_settings').select('currency').eq('user_id', userId).maybeSingle(),
+        supabase.from('user_settings').select('currency, cash_denominations_config').eq('user_id', userId).maybeSingle(),
         supabase.from('accounts').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
         supabase.from('tasks').select('*').eq('user_id', userId).order('created_at', { ascending: true }),
         supabase.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false })
       ]);
 
-      if (settingsRes.error) throw settingsRes.error;
+      let settingsData = settingsRes.data;
+      if (settingsRes.error) {
+        // Fallback cleanly if cash_denominations_config column hasn't been added yet
+        const fallbackRes = await supabase.from('user_settings').select('currency').eq('user_id', userId).maybeSingle();
+        if (fallbackRes.error) throw fallbackRes.error;
+        settingsData = fallbackRes.data;
+      }
       if (acctsRes.error) throw acctsRes.error;
       if (tasksRes.error) throw tasksRes.error;
       if (txRes.error) throw txRes.error;
@@ -87,7 +94,8 @@ export function useLedgerData(session, notify) {
           const map = {};
           for (const row of denomRes.data || []) {
             if (!map[row.account_id]) map[row.account_id] = {};
-            const key = String(Number(row.denomination));
+            const dNum = Number(row.denomination);
+            const key = row.kind === 'coin' ? `${dNum}:coin` : String(dNum);
             const cnt = Number(row.count) || 0;
             if (cnt > 0) map[row.account_id][key] = cnt;
           }
@@ -95,8 +103,13 @@ export function useLedgerData(session, notify) {
         }
       }).catch((e) => logger.error('FETCH_SECONDARY', e));
 
-      if (settingsRes.data?.currency) {
-        setCurrency(settingsRes.data.currency);
+      if (settingsData?.currency) {
+        setCurrency(settingsData.currency);
+      }
+      if (settingsData?.cash_denominations_config && typeof settingsData.cash_denominations_config === 'object') {
+        setDenomConfig({ ...DENOMINATIONS_BY_CURRENCY, ...settingsData.cash_denominations_config });
+      } else {
+        setDenomConfig(DENOMINATIONS_BY_CURRENCY);
       }
 
       const loadedAccounts = (acctsRes.data || []).map((a) => ({
@@ -180,6 +193,29 @@ export function useLedgerData(session, notify) {
     fetchAll();
   }, [fetchAll]);
 
+  const updateDenomConfig = async (nextConfig) => {
+    logger.action('UPDATE_DENOM_CONFIG', { currencies: Object.keys(nextConfig || {}) });
+    setDenomConfig(nextConfig);
+    if (!supabase || !userId) return true;
+    setSyncing(true);
+    const { error } = await supabase
+      .from('user_settings')
+      .upsert({
+        user_id: userId,
+        cash_denominations_config: nextConfig,
+        updated_at: new Date().toISOString()
+      });
+    setSyncing(false);
+    if (error) {
+      logger.error('UPDATE_DENOM_CONFIG', error);
+      notify(error.message || 'Could not save denomination settings', 'error');
+      return false;
+    }
+    logger.success('UPDATE_DENOM_CONFIG');
+    notify('Cash denominations saved');
+    return true;
+  };
+
   const updateCurrency = async (nextCurrency) => {
     logger.action('UPDATE_CURRENCY', { nextCurrency });
     setCurrency(nextCurrency);
@@ -227,41 +263,55 @@ export function useLedgerData(session, notify) {
   const persistAccountDenomMap = useCallback(async (accountId, nextCounts) => {
     if (!supabase || !userId || !accountId) return true;
     const upsertRows = [];
-    const deleteDenoms = [];
+    const deletePairs = [];
     for (const [k, v] of Object.entries(nextCounts || {})) {
-      const denomNum = Number(k);
+      const { denom: denomNum, isCoin } = parseDenomKey(k);
       const count = Math.max(0, Math.trunc(Number(v) || 0));
       if (!Number.isFinite(denomNum)) continue;
+      const kind = isCoin ? 'coin' : 'note';
       if (count > 0) {
         upsertRows.push({
           user_id: userId,
           account_id: accountId,
           denomination: denomNum,
+          kind,
           count
         });
       } else {
-        deleteDenoms.push(denomNum);
+        deletePairs.push({ denomNum, kind });
       }
     }
     if (upsertRows.length > 0) {
       const { error } = await supabase
         .from('cash_denominations')
-        .upsert(upsertRows, { onConflict: 'user_id,account_id,denomination' });
+        .upsert(upsertRows, { onConflict: 'user_id,account_id,denomination,kind' });
       if (error) {
-        logger.error('UPSERT_CASH_DENOMINATIONS', error);
-        return false;
+        // Fallback cleanly if kind column SQL hasn't been run yet
+        const legacyRows = upsertRows.map(({ kind: _k, ...rest }) => rest);
+        const fb = await supabase
+          .from('cash_denominations')
+          .upsert(legacyRows, { onConflict: 'user_id,account_id,denomination' });
+        if (fb.error) {
+          logger.error('UPSERT_CASH_DENOMINATIONS', fb.error);
+          return false;
+        }
       }
     }
-    if (deleteDenoms.length > 0) {
+    for (const { denomNum, kind } of deletePairs) {
       const { error } = await supabase
         .from('cash_denominations')
         .delete()
         .eq('user_id', userId)
         .eq('account_id', accountId)
-        .in('denomination', deleteDenoms);
+        .eq('denomination', denomNum)
+        .eq('kind', kind);
       if (error) {
-        logger.error('DELETE_CASH_DENOMINATIONS', error);
-        return false;
+        await supabase
+          .from('cash_denominations')
+          .delete()
+          .eq('user_id', userId)
+          .eq('account_id', accountId)
+          .eq('denomination', denomNum);
       }
     }
     return true;
@@ -280,7 +330,8 @@ export function useLedgerData(session, notify) {
       }
       const cur = touched.get(accountId);
       for (const [k, v] of Object.entries(delta)) {
-        const key = String(Number(k));
+        const { denom, isCoin } = parseDenomKey(k);
+        const key = isCoin ? `${denom}:coin` : String(denom);
         cur[key] = Math.max(0, (Number(cur[key]) || 0) + sign * (Number(v) || 0));
       }
     };
@@ -312,7 +363,8 @@ export function useLedgerData(session, notify) {
     const allKeys = new Set([...Object.keys(prevCounts), ...Object.keys(countsMap || {})]);
     const persistPayload = {};
     for (const k of allKeys) {
-      const key = String(Number(k));
+      const { denom, isCoin } = parseDenomKey(k);
+      const key = isCoin ? `${denom}:coin` : String(denom);
       const cnt = Math.max(0, Math.trunc(Number(countsMap?.[k]) || 0));
       persistPayload[key] = cnt;
       if (cnt > 0) normalized[key] = cnt;
@@ -683,15 +735,15 @@ export function useLedgerData(session, notify) {
         const denomRows = [];
         for (const [acctId, map] of Object.entries(parsed.cashDenominations)) {
           for (const [denom, cnt] of Object.entries(map || {})) {
-            const dNum = Number(denom);
+            const { denom: dNum, isCoin } = parseDenomKey(denom);
             const cNum = Math.max(0, Math.trunc(Number(cnt) || 0));
             if (Number.isFinite(dNum) && cNum > 0) {
-              denomRows.push({ user_id: userId, account_id: acctId, denomination: dNum, count: cNum });
+              denomRows.push({ user_id: userId, account_id: acctId, denomination: dNum, kind: isCoin ? 'coin' : 'note', count: cNum });
             }
           }
         }
         if (denomRows.length) {
-          await supabase.from('cash_denominations').upsert(denomRows, { onConflict: 'user_id,account_id,denomination' });
+          await supabase.from('cash_denominations').upsert(denomRows, { onConflict: 'user_id,account_id,denomination,kind' });
         }
       }
       if (parsed.currency) await updateCurrency(parsed.currency);
@@ -1208,6 +1260,8 @@ export function useLedgerData(session, notify) {
     savingsGoals,
     categoryRules,
     cashDenominations,
+    denomConfig,
+    updateDenomConfig,
     saveCashDenominations,
     updateCurrency,
     saveTransaction,

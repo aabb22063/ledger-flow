@@ -10,6 +10,7 @@ export default function TransactionModal({
   currency = 'INR',
   privacyLevel = 'off',
   cashDenominations = {},
+  denomConfig,
   onClose,
   onSave
 }) {
@@ -337,8 +338,10 @@ export default function TransactionModal({
               {trackDenoms && (
                 <CashDenominationPicker
                   currency={currency}
+                  denomConfig={denomConfig}
                   privacyLevel={privacyLevel}
                   txType={form.type}
+                  isEditing={modal.mode === 'edit'}
                   walletCounts={walletCounts}
                   isTransferOut={form.type === 'transfer' && isFromCash}
                   isTransferIn={form.type === 'transfer' && isToCash}

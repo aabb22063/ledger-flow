@@ -17,6 +17,7 @@ const AccountModal = lazy(() => import('./components/modals/AccountModal'));
 const TaskModal = lazy(() => import('./components/modals/TaskModal'));
 const CsvImportModal = lazy(() => import('./components/modals/CsvImportModal'));
 const CashReconcileModal = lazy(() => import('./components/modals/CashReconcileModal'));
+const DenominationSettingsModal = lazy(() => import('./components/modals/DenominationSettingsModal'));
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -30,6 +31,7 @@ export default function App() {
   const [taskModal, setTaskModal] = useState(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [cashModal, setCashModal] = useState(null);
+  const [denomSettingsOpen, setDenomSettingsOpen] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
 
   const notify = useCallback((msg, tone = 'success') => {
@@ -170,6 +172,7 @@ export default function App() {
         onPrivacyLongPress={() => setPrivacyLevel('all')}
         onOpenAddTx={() => openNewTx('expense')}
         onOpenCsvImport={() => setCsvModalOpen(true)}
+        onOpenDenomSettings={() => setDenomSettingsOpen(true)}
         onExportCsv={handleExportCsv}
         onExportJson={handleExportJson}
         onImportJson={handleImportJson}
@@ -306,6 +309,7 @@ export default function App() {
             currency={ledger.currency}
             privacyLevel={privacyLevel}
             cashDenominations={ledger.cashDenominations}
+            denomConfig={ledger.denomConfig}
             onClose={() => setTxModal(null)}
             onSave={ledger.saveTransaction}
           />
@@ -352,9 +356,23 @@ export default function App() {
             accountBalance={cashModal.balance}
             initialCounts={ledger.cashDenominations[cashModal.account?.id] || {}}
             currency={ledger.currency}
+            denomConfig={ledger.denomConfig}
             privacyLevel={privacyLevel}
             onClose={() => setCashModal(null)}
             onSave={ledger.saveCashDenominations}
+          />
+        )}
+      </Suspense>
+
+      <Suspense fallback={null}>
+        {denomSettingsOpen && (
+          <DenominationSettingsModal
+            open={denomSettingsOpen}
+            currency={ledger.currency}
+            denomConfig={ledger.denomConfig}
+            cashDenominations={ledger.cashDenominations}
+            onClose={() => setDenomSettingsOpen(false)}
+            onSave={ledger.updateDenomConfig}
           />
         )}
       </Suspense>
